@@ -12,6 +12,8 @@ const base='http://local'; // URL construction only; all market requests go dire
 const access=process.env.OPTIONS_LAB_ACCESS_KEY;
 function send(res,status,data){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(data))}
 const upstream=directMarket;
+function historicalPath(args){const q=new URL('/historical-bars',base);for(const k of ['symbol','timeframe','start','end'])if(args[k]!=null)q.searchParams.set(k,args[k]);return q.pathname+q.search}
+
 function symbol(s){if(!/^[A-Z]{1,5}$/.test(s))throw Error('Invalid symbol');return s}
 function expiry(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))throw Error('Invalid expiry');return s}
 const riskLimits={maxOpenPositions:Math.max(1,Math.min(20,Number(process.env.PAPER_MAX_OPEN_POSITIONS)||3)),maxDailyRealizedLoss:Math.max(100,Math.min(10000,Number(process.env.PAPER_MAX_DAILY_LOSS)||500)),lossStreakCooldown:Math.max(1,Math.min(10,Number(process.env.PAPER_LOSS_STREAK)||3))};
@@ -214,6 +216,7 @@ if(u.pathname==='/mcp'){
   if(rpc.method==='notifications/initialized')return send(res,202,{});
   if(rpc.method==='initialize')return ok({protocolVersion:'2025-03-26',capabilities:{tools:{listChanged:false}},serverInfo:{name:'options-lab-readonly',version:'1.0.0'}});
   const defs=[
+    {name:'historical_bars',description:'Read completed historical Alpaca SIP stock OHLCV candles, including available extended sessions, for a range up to seven days. Use ISO timestamps with timezone.',inputSchema:{type:'object',properties:{symbol:{type:'string'},timeframe:{type:'string',enum:['1Min','5Min']},start:{type:'string'},end:{type:'string'}},required:['symbol','timeframe','start'],additionalProperties:false}},
     {name:'stock_quote',description:'Get Alpaca stock quote, price and quote timestamps for one ticker.',inputSchema:{type:'object',properties:{symbol:{type:'string',description:'Uppercase ticker e.g. SPY'}},required:['symbol'],additionalProperties:false}},
     {name:'option_expirations',description:'Get available option expiration dates for a ticker.',inputSchema:{type:'object',properties:{symbol:{type:'string'}},required:['symbol'],additionalProperties:false}},
     {name:'option_chain',description:'Get Alpaca option contracts with bid/ask, strikes, Greeks and quote times for ticker, expiry and call or put.',inputSchema:{type:'object',properties:{symbol:{type:'string'},expiry:{type:'string',description:'YYYY-MM-DD'},side:{type:'string',enum:['call','put']}},required:['symbol','expiry','side'],additionalProperties:false}}
@@ -223,7 +226,8 @@ if(u.pathname==='/mcp'){
   try{
     const name=rpc.params?.name,args=rpc.params?.arguments||{},sym=symbol(args.symbol);
     let result;
-    if(name==='stock_quote'){
+    if(name==='historical_bars'){result=await upstream(historicalPath({...args,symbol:sym}));
+    }else if(name==='stock_quote'){
       const j=await upstream('/quotes?symbols='+encodeURIComponent(sym));
       result={quote:(j.quotes||[])[0]||null,checkedAt:j.checkedAt||null,source:j.source||'Alpaca SIP'};
     }else if(name==='option_expirations'){
@@ -247,6 +251,7 @@ if(u.pathname.startsWith('/chatgpt/v1/')){
   if(req.method!=='GET')return send(res,405,{error:'Read-only interface: GET required'});
   if(!expected||a.length!==b.length||!timingSafeEqual(a,b))return send(res,401,{error:'Unauthorized'});
   try{
+    if(u.pathname==='/chatgpt/v1/historical-bars'){return send(res,200,await upstream(historicalPath(Object.fromEntries(u.searchParams))));}
     if(u.pathname==='/chatgpt/v1/stock-quote'){
       const sym=symbol(u.searchParams.get('symbol'));
       const j=await upstream('/quotes?symbols='+encodeURIComponent(sym));
